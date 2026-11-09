@@ -82,6 +82,12 @@ upsamples it to the 16 kHz mono that LVA expects, but adds no detail above 4 kHz
 and speech recognition work worse than with a real 16 kHz mic, mostly from across the room.
 If `okay_nabu` is missed often, use `k3cam-audio set-mic local` with a USB mic on the Pi.
 
+## ps visibility
+
+While `k3cam-mic.service` runs, the RTSP URL including the go2rtc password is visible in `ps` and
+`/proc/<pid>/cmdline` on the Pi (ffmpeg has no option to read credentials from a file). Accept this
+on a single-user Pi, or mount `/proc` with `hidepid=2` so other users cannot see it.
+
 ## pi.env contract
 
 `~/.config/k3cam/pi.env` holds `KEY=value` lines and is never sourced by the shell scripts.
