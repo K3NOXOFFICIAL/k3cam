@@ -1,0 +1,3 @@
+55	alsa_output.platform-fef00700.hdmi.hdmi-stereo.monitor	PipeWire	s32le 2ch 48000Hz	SUSPENDED
+90	k3cam_mic	PipeWire	s16le 1ch 16000Hz	RUNNING
+91	alsa_input.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.mono-fallback	PipeWire	s16le 1ch 48000Hz	SUSPENDED

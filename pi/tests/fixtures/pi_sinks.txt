@@ -1,0 +1,5 @@
+55	alsa_output.platform-fef00700.hdmi.hdmi-stereo	PipeWire	s32le 2ch 48000Hz	SUSPENDED
+70	alsa_output.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.analog-stereo	PipeWire	s16le 2ch 48000Hz	SUSPENDED
+71	alsa_output.platform-bcm2835_audio.stereo-fallback	PipeWire	s16le 2ch 48000Hz	SUSPENDED
+81	bluez_output.AA_BB_CC_DD_EE_01.1	PipeWire	s16le 2ch 48000Hz	SUSPENDED
+82	bluez_output.11_22_33_44_55_66.1	PipeWire	s16le 2ch 48000Hz	SUSPENDED

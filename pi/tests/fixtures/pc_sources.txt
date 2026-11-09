@@ -1,0 +1,7 @@
+57	alsa_output.usb-Generic_USB_Audio-00.HiFi_7_1__SPDIF__sink.monitor	PipeWire	s24le 2ch 48000Hz	SUSPENDED
+58	alsa_output.usb-Generic_USB_Audio-00.HiFi_7_1__Speaker__sink.monitor	PipeWire	s32le 8ch 48000Hz	SUSPENDED
+59	alsa_output.usb-Generic_USB_Audio-00.HiFi_7_1__Headphones__sink.monitor	PipeWire	s32le 2ch 48000Hz	RUNNING
+60	alsa_input.usb-Generic_USB_Audio-00.HiFi_7_1__Line__source	PipeWire	s24le 2ch 48000Hz	SUSPENDED
+61	alsa_input.usb-Generic_USB_Audio-00.HiFi_7_1__Mic__source	PipeWire	s24le 2ch 48000Hz	SUSPENDED
+1836	alsa_input.usb-FIFINE_Microphones_fifine_Microphone_REV1.0-00.analog-stereo	PipeWire	s16le 2ch 48000Hz	SUSPENDED
+1844	alsa_output.pci-0000_07_00.1.hdmi-stereo.monitor	PipeWire	s32le 2ch 48000Hz	SUSPENDED
