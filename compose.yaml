@@ -1,5 +1,5 @@
 # k3cam stack. Run through ./k3cam (up|down|logs); values come from .env + secrets/.
-# Published ports (pinned by tests/test_compose.py): 8971 (Frigate, authenticated),
+# Published ports (pinned by tests/test_k3cam.py): 8971 (Frigate, authenticated),
 # 127.0.0.1:5000 (Frigate, unauthenticated, host-local only), 8554 (go2rtc RTSP, auth),
 # 1883 (Mosquitto, password). go2rtc API 1984 and WebRTC 8555 stay internal.
 name: k3cam
