@@ -171,9 +171,10 @@ def run_backup(ha):
         raise Abort(f"backup manager is not idle ({mgr}); not starting a backup")
     before = ha.state(BACKUP_LAST_OK)
     say(f"backup: calling {'.'.join(BACKUP_SERVICE)} and waiting for it to finish")
-    deadline = time.monotonic() + BACKUP_GRACE
     try:
+        # the service call blocks until the backup is written (HA 2026.11.0)
         ha.call("POST", "/api/services/%s/%s" % BACKUP_SERVICE, {}, timeout=BACKUP_TIMEOUT)
+        deadline = time.monotonic() + BACKUP_GRACE  # grace for the sensors to catch up
     except HAError as e:
         raise Abort(f"backup failed: {e}") from None
     except (TimeoutError, socket.timeout):

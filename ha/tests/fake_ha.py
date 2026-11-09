@@ -1,6 +1,7 @@
 """Minimal fake Home Assistant REST API on http.server for apply.py tests."""
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LIGHTS = ["light.main_main", "light.main_desk_l", "light.main_desk_r", "light.main_bed_light"]
@@ -10,7 +11,8 @@ class FakeHA:
     def __init__(self, token, backup="ok", mqtt_entry=False, k3cam_automations=(), foreign_mqtt=False,
                  fail_automation_post=False, missing=()):
         self.token = token
-        self.backup = backup  # ok | http_error | silent_fail
+        self.backup = backup  # ok | http_error | silent_fail | slow
+        self.backup_sleep, self.backup_lag = 0.6, 0
         self.fail_automation_post = fail_automation_post
         self.log = []  # (method, path, body)
         self.flows = {}
@@ -55,7 +57,13 @@ class FakeHA:
         if method == "GET" and path == "/api/states":
             return 200, list(self.states.values())
         if method == "GET" and path.startswith("/api/states/"):
-            s = self.states.get(path[len("/api/states/"):])
+            eid = path[len("/api/states/"):]
+            if eid == "sensor.backup_last_successful_automatic_backup" and self.backup_lag:
+                self.backup_lag -= 1
+                if not self.backup_lag:
+                    self.states[eid]["state"] = "2026-11-09T12:00:00+00:00"
+                    return 200, {"entity_id": eid, "state": "2026-11-09T02:49:58+00:00"}
+            s = self.states.get(eid)
             return (200, s) if s else (404, {"message": "Entity not found."})
         if method == "GET" and path == "/api/config/config_entries/entry":
             return 200, self.entries
@@ -64,6 +72,9 @@ class FakeHA:
                 return 500, {"message": "Backup failed: disk full"}
             if self.backup == "ok":
                 self.states["sensor.backup_last_successful_automatic_backup"]["state"] = "2026-11-09T12:00:00+00:00"
+            if self.backup == "slow":  # blocks longer than the grace, sensor lags one more read
+                time.sleep(self.backup_sleep)
+                self.backup_lag = 2
             return 200, []
         if method == "POST" and path == "/api/services/automation/reload":
             self._sync_automation_states()

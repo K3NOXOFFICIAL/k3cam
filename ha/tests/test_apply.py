@@ -81,6 +81,14 @@ class ApplyTest(unittest.TestCase):
                 fake.close()
                 self.fake = None
 
+    def test_backup_longer_than_grace_with_lagging_sensor_succeeds(self):
+        fake = self.start(backup="slow", mqtt_entry=True)
+        res = self.run_apply()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("backup: done", res.stdout)
+        self.assertEqual(fake.writes()[0], BACKUP)
+        self.assertIn(("POST", "/api/config/automation/config/k3cam_person_alert"), fake.writes())
+
     def test_busy_backup_manager_aborts_before_any_write(self):
         fake = self.start()
         fake.states["sensor.backup_backup_manager_state"]["state"] = "create_backup"
