@@ -1,0 +1,31 @@
+{
+  "id": "k3cam_export_done",
+  "alias": "k3cam: incident clip export finished",
+  "description": "Persistent notification when k3cam-guard reports an export as saved or error on k3cam/export/status. Managed by k3cam ha/apply.py.",
+  "mode": "queued",
+  "triggers": [
+    {
+      "trigger": "mqtt",
+      "topic": "k3cam/export/status",
+      "value_template": "{{ value_json.state }}",
+      "payload": "saved"
+    },
+    {
+      "trigger": "mqtt",
+      "topic": "k3cam/export/status",
+      "value_template": "{{ value_json.state }}",
+      "payload": "error"
+    }
+  ],
+  "conditions": [],
+  "actions": [
+    {
+      "action": "persistent_notification.create",
+      "data": {
+        "title": "k3cam export {{ (trigger.payload_json | default({})).get('state', 'unknown') }}",
+        "message": "{% set st = trigger.payload_json | default({}) %}Clip {{ st.get('state', 'unknown') }}: {{ st.get('path') or 'no path' }}",
+        "notification_id": "k3cam_export_done"
+      }
+    }
+  ]
+}
