@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""k3cam stack CLI (stdlib only).
+
+Runs on kenos-pc and operates on the deploy dir on k3server over ssh
+(K3CAM_HOST, default k3server; K3CAM_REMOTE_DIR, default k3cam = ~/k3cam).
+With --local (or when run on K3CAM_HOST itself) it acts on this checkout.
+Secrets live only in the deploy dir; values are never printed.
+"""
+import argparse
+import getpass
+import ipaddress
+import os
+import re
+import secrets
+import shlex
+import socket
+import string
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+HOST = os.environ.get("K3CAM_HOST", "k3server")
+REMOTE_DIR = os.environ.get("K3CAM_REMOTE_DIR", "k3cam")
+DEFAULT_DATA = "/mnt/FAST-RAID/k3cam"
+MOSQUITTO_IMAGE = "eclipse-mosquitto:2"
+TEMPLATE = Path("frigate/frigate.yml.tmpl")
+RENDERED = Path("frigate/frigate.rendered.yml")
+PASSWD = Path("secrets/mosquitto.passwd")
+TEST_DIRS = ("tests", "guard/tests", "ha/tests", "pi/tests")
+# Never synced to k3server: state there is authoritative and must not be clobbered.
+RSYNC_EXCLUDES = (".git", ".env", "secrets/", "frigate/frigate.rendered.yml",
+                  "data/", "__pycache__/", "*.pyc", ".scratch/")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# secrets/<file>: (mqtt user or None, {KEY: user|"PASS"}).  "PASS" = one random
+# value shared by every PASS key of that file.
+MQTT_SECRETS = {
+    # FRIGATE_MQTT_* duplicate MQTT_*: Frigate only substitutes FRIGATE_* vars.
+    "mqtt-frigate.env": ("frigate", ["MQTT_USER", "MQTT_PASSWORD",
+                                     "FRIGATE_MQTT_USER", "FRIGATE_MQTT_PASSWORD"]),
+    "mqtt-guard.env": ("guard", ["MQTT_USER", "MQTT_PASSWORD"]),
+    "mqtt-ha.env": ("ha", ["MQTT_USER", "MQTT_PASSWORD"]),
+}
+GO2RTC_USER = "k3cam"
+
+
+def die(msg):
+    print(f"k3cam: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def new_password():
+    return secrets.token_urlsafe(32)  # [A-Za-z0-9_-]: safe in URLs, env files, mosquitto
+
+
+def write_private(path, text):
+    """Write text to path with mode 0600 (atomic rename, never world-readable)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def parse_env(path):
+    env = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def secret_values(root):
+    """All non-empty values in secrets/*.env (used to refuse leaking them)."""
+    vals = set()
+    for p in sorted((root / "secrets").glob("*.env")):
+        for k, v in parse_env(p).items():
+            if v and k.endswith(("PASS", "PASSWORD")):
+                vals.add(v)
+    return vals
+
+
+def mosquitto_hash_cmd(root, plain_name):
+    """docker argv that hashes secrets/<plain_name> in place (no password in argv)."""
+    return ["docker", "run", "--rm", "--network", "none",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "-v", f"{root / 'secrets'}:/s", MOSQUITTO_IMAGE,
+            "mosquitto_passwd", "-U", f"/s/{plain_name}"]
+
+
+def hash_mosquitto(root, plain_path):
+    r = subprocess.run(mosquitto_hash_cmd(root, plain_path.name),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        plain_path.unlink(missing_ok=True)
+        die(f"mosquitto_passwd failed (exit {r.returncode})")
+
+
+def init_secrets(root, hasher=hash_mosquitto):
+    created, kept = [], []
+    sec = root / "secrets"
+    sec.mkdir(mode=0o700, exist_ok=True)
+
+    def ensure(name, render):
+        p = sec / name
+        if p.exists():
+            kept.append(p)
+        else:
+            write_private(p, render())
+            created.append(p)
+
+    for name, (user, keys) in MQTT_SECRETS.items():
+        def render(user=user, keys=keys):
+            pw = new_password()
+            return "".join(f"{k}={pw if 'PASS' in k else user}\n" for k in keys)
+        ensure(name, render)
+    ensure("go2rtc.env", lambda: f"FRIGATE_GO2RTC_USER={GO2RTC_USER}\n"
+                                 f"FRIGATE_GO2RTC_PASS={new_password()}\n")
+    # Placeholder so compose env_file resolves; ./k3cam set-camera writes the real one.
+    ensure("camera.env", lambda: "FRIGATE_CAM_USER=\nFRIGATE_CAM_PASS=\n")
+
+    passwd = root / PASSWD
+    if passwd.exists():
+        kept.append(passwd)
+    else:
+        lines = []
+        for name in MQTT_SECRETS:
+            e = parse_env(sec / name)
+            lines.append(f"{e['MQTT_USER']}:{e['MQTT_PASSWORD']}\n")
+        plain = sec / "mosquitto.passwd.plain"
+        write_private(plain, "".join(lines))
+        hasher(root, plain)
+        os.chmod(plain, 0o600)
+        os.replace(plain, passwd)
+        created.append(passwd)
+
+    env = root / ".env"
+    if not env.exists():
+        env.write_text((root / ".env.example").read_text())
+        created.append(env)
+    for p in created:
+        print(f"created {p.relative_to(root)}")
+    for p in kept:
+        print(f"exists  {p.relative_to(root)} (unchanged)")
+
+
+def check_name(value, what):
+    if not NAME_RE.match(value or ""):
+        die(f"{what} must match {NAME_RE.pattern}")
+
+
+def check_host(value):
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        check_name(value, "camera host")
+
+
+def set_env_keys(path, updates):
+    lines = path.read_text().splitlines() if path.exists() else []
+    seen = set()
+    for i, line in enumerate(lines):
+        k = line.split("=", 1)[0].strip()
+        if k in updates and not line.lstrip().startswith("#"):
+            lines[i] = f"{k}={updates[k]}"
+            seen.add(k)
+    lines += [f"{k}={v}" for k, v in updates.items() if k not in seen]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def set_camera(root, ip, user, stdin=sys.stdin, ask=getpass.getpass):
+    check_host(ip)
+    check_name(user, "camera user")
+    if not stdin.isatty():
+        die("set-camera needs a real TTY (password is read with no echo); refusing")
+    pw = ask("Camera account password: ")
+    if not pw or pw != ask("Repeat: "):
+        die("empty password or mismatch; nothing written")
+    # FRIGATE_CAM_PASS is only used inside the go2rtc RTSP URL, which expects it URL-encoded.
+    write_private(root / "secrets/camera.env",
+                  f"FRIGATE_CAM_USER={user}\nFRIGATE_CAM_PASS={urllib.parse.quote(pw, safe='')}\n")
+    env = root / ".env"
+    if not env.exists():
+        env.write_text((root / ".env.example").read_text())
+    set_env_keys(env, {"K3CAM_CAM_HOST": ip, "K3CAM_CAM_USER": user})
+    print("wrote secrets/camera.env (0600) and .env (K3CAM_CAM_HOST, K3CAM_CAM_USER)")
+
+
+def render(root):
+    env_path = root / ".env"
+    if not env_path.exists():
+        die(".env missing: run ./k3cam init-secrets")
+    env = parse_env(env_path)
+    host, user = env.get("K3CAM_CAM_HOST", ""), env.get("K3CAM_CAM_USER", "")
+    if not user:
+        die("K3CAM_CAM_USER is empty: run ./k3cam set-camera <ip> <user>")
+    check_host(host)
+    check_name(user, "K3CAM_CAM_USER")
+    tmpl = string.Template((root / TEMPLATE).read_text())
+    out = tmpl.substitute(K3CAM_CAM_HOST=host, K3CAM_CAM_USER=user)
+    if any(v in out for v in secret_values(root)):
+        die("rendered config would contain a secret value; refusing to write")
+    (root / RENDERED).write_text(out)
+    print(f"wrote {RENDERED}")
+
+
+def test_commands(root):
+    return [[sys.executable, "-m", "unittest", "discover", "-s", str(root / d), "-t", str(root / d)]
+            for d in TEST_DIRS if (root / d).is_dir()]
+
+
+def run_tests(root):
+    cmds = test_commands(root)
+    failed = [c[5] for c in cmds if subprocess.run(c, cwd=root).returncode != 0]
+    if failed or not cmds:
+        die(f"tests FAILED in: {', '.join(failed) or 'no test dirs found'}")
+    print(f"k3cam test: {len(cmds)} suite(s) OK")
+
+
+def compose(root, *args, profiles=("sim",)):
+    cmd = ["docker", "compose", "--project-directory", str(root)]
+    for p in profiles:
+        cmd += ["--profile", p]
+    return subprocess.run(cmd + list(args), cwd=root).returncode
+
+
+def up_local(root, sim):
+    missing = [n for n in [*MQTT_SECRETS, "go2rtc.env", "camera.env"]
+               if not (root / "secrets" / n).exists()] + \
+              ([str(PASSWD)] if not (root / PASSWD).exists() else [])
+    if missing:
+        die(f"missing secrets ({', '.join(missing)}): run ./k3cam init-secrets")
+    render(root)
+    data = Path(parse_env(root / ".env").get("K3CAM_DATA") or DEFAULT_DATA)
+    for sub in ("frigate/config", "frigate/media", "mosquitto", "guard"):
+        (data / sub).mkdir(parents=True, exist_ok=True)
+    return compose(root, "up", "-d", "--build", profiles=("sim",) if sim else ())
+
+
+def rsync_cmd(root):
+    cmd = ["rsync", "-a"]
+    for e in RSYNC_EXCLUDES:
+        cmd += ["--exclude", e]
+    return cmd + [f"{root}/", f"{HOST}:{REMOTE_DIR}/"]
+
+
+def remote(argv, tty=False, sync=True):
+    if sync:
+        if subprocess.run(["ssh", HOST, "mkdir", "-p", REMOTE_DIR]).returncode or \
+                subprocess.run(rsync_cmd(ROOT)).returncode:
+            die(f"sync to {HOST}:{REMOTE_DIR} failed")
+    inner = f"cd {shlex.quote(REMOTE_DIR)} && python3 ./k3cam --local " + \
+        " ".join(shlex.quote(a) for a in argv)
+    return subprocess.run(["ssh"] + (["-t"] if tty else []) + [HOST, inner]).returncode
+
+
+def is_local(args):
+    return args.local or socket.gethostname().split(".")[0] == HOST
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="k3cam", description=__doc__.splitlines()[0])
+    ap.add_argument("--local", action="store_true", help="act on this checkout, not over ssh")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init-secrets", help="create missing secrets/*.env (0600), never overwrite")
+    sub.add_parser("render", help="write frigate/frigate.rendered.yml from the template")
+    sc = sub.add_parser("set-camera", help="store camera account (password prompt, no echo)")
+    sc.add_argument("ip")
+    sc.add_argument("user")
+    u = sub.add_parser("up", help="sync, render and docker compose up -d")
+    u.add_argument("--sim", action="store_true", help="also start the sim profile")
+    sub.add_parser("down", help="docker compose down (incl. sim profile)")
+    lg = sub.add_parser("logs", help="docker compose logs")
+    lg.add_argument("-f", "--follow", action="store_true")
+    lg.add_argument("service", nargs="?")
+    sub.add_parser("test", help="run every unittest suite in this checkout")
+    args = ap.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    raw = [a for a in raw if a != "--local"]
+
+    if args.cmd == "test":
+        return run_tests(ROOT)
+    if not is_local(args):
+        if args.cmd == "set-camera" and not sys.stdin.isatty():
+            die("set-camera needs a real TTY (password is read with no echo); refusing")
+        return sys.exit(remote(raw, tty=args.cmd in ("set-camera", "logs"),
+                               sync=args.cmd in ("init-secrets", "render", "up")))
+    if args.cmd == "init-secrets":
+        init_secrets(ROOT)
+    elif args.cmd == "render":
+        render(ROOT)
+    elif args.cmd == "set-camera":
+        set_camera(ROOT, args.ip, args.user)
+    elif args.cmd == "up":
+        sys.exit(up_local(ROOT, args.sim))
+    elif args.cmd == "down":
+        sys.exit(compose(ROOT, "down"))
+    elif args.cmd == "logs":
+        sys.exit(compose(ROOT, "logs", "--tail", "200", *(["-f"] if args.follow else []),
+                         *([args.service] if args.service else [])))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,85 @@
+# Frigate 0.17 config template. ./k3cam render substitutes the dollar-brace camera host/user
+# names from .env into frigate/frigate.rendered.yml. Secrets are NEVER
+# rendered: Frigate substitutes the {FRIGATE_*} placeholders from secrets/*.env at runtime.
+mqtt:
+  enabled: true
+  host: mosquitto
+  port: 1883
+  topic_prefix: frigate
+  client_id: frigate
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+
+auth:
+  enabled: true  # UI port 8971; the unauthenticated port is published on 127.0.0.1 only
+
+detectors:
+  ov:
+    type: openvino
+    device: CPU
+
+model:
+  width: 300
+  height: 300
+  input_tensor: nhwc
+  input_pixel_format: bgr
+  path: /openvino-model/ssdlite_mobilenet_v2.xml
+  labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+
+go2rtc:
+  rtsp:
+    username: "{FRIGATE_GO2RTC_USER}"
+    password: "{FRIGATE_GO2RTC_PASS}"
+  streams:
+    # go2rtc is the only camera client: one connection per camera stream.
+    bedroom_main:
+      - "rtsp://${K3CAM_CAM_USER}:{FRIGATE_CAM_PASS}@${K3CAM_CAM_HOST}:554/stream1"
+      - "ffmpeg:bedroom_main#audio=aac"
+    bedroom_sub:
+      - "rtsp://${K3CAM_CAM_USER}:{FRIGATE_CAM_PASS}@${K3CAM_CAM_HOST}:554/stream2"
+    # Audio-only restream for the Pi voice satellite (derived from bedroom_main).
+    bedroom_audio:
+      - "ffmpeg:bedroom_main#audio=pcm/16000"
+
+objects:
+  track:
+    - person
+
+record:
+  enabled: true
+  continuous:
+    days: 0.125  # ~3 h rolling window of everything
+  motion:
+    days: 0.125
+  alerts:
+    retain:
+      days: 0.125
+  detections:
+    retain:
+      days: 0.125
+
+snapshots:
+  enabled: true
+  retain:
+    default: 1
+
+cameras:
+  bedroom:
+    ffmpeg:
+      output_args:
+        record: preset-record-generic-audio-copy
+      inputs:
+        # localhost restream: go2rtc RTSP auth does not apply to 127.0.0.1
+        - path: rtsp://127.0.0.1:8554/bedroom_main
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+        - path: rtsp://127.0.0.1:8554/bedroom_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 640
+      height: 360
+      fps: 5

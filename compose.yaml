@@ -1,0 +1,101 @@
+# k3cam stack. Run through ./k3cam (up|down|logs); values come from .env + secrets/.
+# Published ports (pinned by tests/test_compose.py): 8971 (Frigate, authenticated),
+# 127.0.0.1:5000 (Frigate, unauthenticated, host-local only), 8554 (go2rtc RTSP, auth),
+# 1883 (Mosquitto, password). go2rtc API 1984 and WebRTC 8555 stay internal.
+name: k3cam
+
+services:
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:0.17.0
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: "256mb"
+    env_file:
+      - secrets/camera.env
+      - secrets/go2rtc.env
+      - secrets/mqtt-frigate.env
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${K3CAM_DATA:-/mnt/FAST-RAID/k3cam}/frigate/config:/config
+      - ./frigate/frigate.rendered.yml:/config/config.yml:ro
+      - ${K3CAM_DATA:-/mnt/FAST-RAID/k3cam}/frigate/media:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      - "8971:8971"
+      - "127.0.0.1:5000:5000"
+      - "8554:8554"
+    depends_on:
+      - mosquitto
+    networks:
+      - k3cam
+      - sim
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    # Runs as the deploy user so the 0600 password file stays readable without chown.
+    user: "${K3CAM_UID:-1000}:${K3CAM_GID:-1000}"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./secrets/mosquitto.passwd:/mosquitto/config/passwd:ro
+      - ${K3CAM_DATA:-/mnt/FAST-RAID/k3cam}/mosquitto:/mosquitto/data
+    ports:
+      - "1883:1883"
+    networks:
+      - k3cam
+
+  guard:
+    build: ./guard
+    image: k3cam-guard:local
+    restart: unless-stopped
+    env_file:
+      - secrets/mqtt-guard.env
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      FRIGATE_URL: http://frigate:5000
+    volumes:
+      - ${K3CAM_DATA:-/mnt/FAST-RAID/k3cam}/guard:/data
+    depends_on:
+      - mosquitto
+      - frigate
+    networks:
+      - k3cam
+
+  # Simulated camera (profile "sim"): internal network only, no host ports.
+  sim:
+    profiles: ["sim"]
+    image: bluenviron/mediamtx:1
+    restart: unless-stopped
+    networks:
+      - sim
+
+  sim-feeder:
+    profiles: ["sim"]
+    # Reuses the Frigate image's ffmpeg: no extra image pull on the full root disk.
+    image: ghcr.io/blakeblackshear/frigate:0.17.0
+    restart: unless-stopped
+    entrypoint: ["/usr/lib/ffmpeg/7.0/bin/ffmpeg"]
+    command: >-
+      -hide_banner -loglevel warning -re -loop 1 -i /sim/person.jpg
+      -re -f lavfi -i sine=frequency=440:sample_rate=8000
+      -map 0:v -map 1:a -r 10 -g 20 -s 1920x1080 -pix_fmt yuv420p
+      -c:v libx264 -preset ultrafast -tune stillimage -c:a pcm_alaw
+      -f rtsp rtsp://sim:8554/stream1
+      -map 0:v -r 10 -g 20 -s 640x360 -pix_fmt yuv420p
+      -c:v libx264 -preset ultrafast -tune stillimage -an
+      -f rtsp rtsp://sim:8554/stream2
+    volumes:
+      - ./sim:/sim:ro
+    depends_on:
+      - sim
+    networks:
+      - sim
+
+networks:
+  k3cam: {}
+  sim:
+    internal: true
