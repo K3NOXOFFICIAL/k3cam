@@ -1,0 +1,9 @@
+secrets/*
+!secrets/.gitkeep
+.env
+*.env
+data/
+__pycache__/
+*.pyc
+framigate.rendered.yml
+frigate/frigate.rendered.yml
