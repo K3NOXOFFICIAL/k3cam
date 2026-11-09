@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,7 +136,7 @@ class RenderTest(Workdir):
             self.assertIn(name, out)
         self.assertRegex(out, r"bedroom_sub\n\s+input_args: \S+\n\s+roles:\n\s+- detect")
         self.assertRegex(out, r"bedroom_main\n\s+input_args: \S+\n\s+roles:\n\s+- record")
-        self.assertRegex(out, r"continuous:\n\s+days: 0\.125")
+        self.assertRegex(out, r"continuous:\n\s+days: 0\.135")
         self.assertRegex(out, r"track:\n\s+- person\n\n")
         self.assertRegex(out, r"type: openvino\n\s+device: CPU")
 
@@ -256,6 +257,22 @@ class ComposeContractTest(unittest.TestCase):
         for line in ("allow_anonymous false", "persistence true",
                      "password_file /mosquitto/config/passwd", "listener 1883"):
             self.assertIn(line, conf.splitlines())
+
+
+class RetentionTest(unittest.TestCase):
+    def test_every_record_retention_covers_the_guard_export_window(self):
+        sys.path.insert(0, str(REPO / "guard"))
+        try:
+            from k3cam_guard.core import EXPORT_MARGIN_S, POST_S, PRE_S
+        finally:
+            sys.path.remove(str(REPO / "guard"))
+        text = (REPO / k3cam.TEMPLATE).read_text()
+        record = re.search(r"^record:\n((?:[ \t]+.*\n|\n)+)", text, re.M).group(1)
+        days = [float(d) for d in re.findall(r"^\s*days:\s*([0-9.]+)", record, re.M)]
+        self.assertEqual(len(days), 4)  # continuous, motion, alerts, detections
+        need = PRE_S + POST_S + EXPORT_MARGIN_S
+        for d in days:
+            self.assertGreaterEqual(d * 86400, need)
 
 
 if __name__ == "__main__":
