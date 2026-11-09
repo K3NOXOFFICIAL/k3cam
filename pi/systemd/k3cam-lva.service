@@ -1,0 +1,14 @@
+[Unit]
+Description=k3cam Linux Voice Assistant (ESPHome satellite for Home Assistant)
+Wants=pipewire-pulse.service k3cam-mic.service
+After=pipewire-pulse.service k3cam-mic.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/linux-voice-assistant
+ExecStart=%h/.local/bin/k3cam-audio run-lva
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

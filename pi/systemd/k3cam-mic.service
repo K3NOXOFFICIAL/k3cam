@@ -1,0 +1,17 @@
+[Unit]
+Description=k3cam camera mic bridge (RTSP audio -> PipeWire source k3cam_mic)
+Wants=pipewire-pulse.service
+After=pipewire-pulse.service
+
+[Service]
+Type=simple
+# Skipped (not failed) unless K3CAM_MIC=camera in ~/.config/k3cam/pi.env.
+ExecCondition=%h/.local/bin/k3cam-mic.sh check
+ExecStartPre=%h/.local/bin/k3cam-mic.sh load
+ExecStart=%h/.local/bin/k3cam-mic.sh run
+ExecStopPost=%h/.local/bin/k3cam-mic.sh unload
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
