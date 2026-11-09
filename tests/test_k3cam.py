@@ -72,6 +72,21 @@ class InitSecretsTest(Workdir):
         self.assertFalse((self.root / "secrets/mosquitto.passwd.plain").exists())
         self.assertTrue((self.root / ".env").exists())
 
+    def test_env_gets_deploy_user_uid_gid(self):
+        with mock.patch.object(k3cam.os, "getuid", return_value=4242), \
+                mock.patch.object(k3cam.os, "getgid", return_value=4343):
+            self.run_quiet(k3cam.init_secrets, self.root, hasher=fake_hasher)
+        env = k3cam.parse_env(self.root / ".env")
+        self.assertEqual((env["K3CAM_UID"], env["K3CAM_GID"]), ("4242", "4343"))
+
+    def test_existing_env_keeps_user_values_and_gets_missing_keys(self):
+        (self.root / ".env").write_text("K3CAM_UID=7\nK3CAM_DATA=/x\n")
+        with mock.patch.object(k3cam.os, "getuid", return_value=4242), \
+                mock.patch.object(k3cam.os, "getgid", return_value=4343):
+            self.run_quiet(k3cam.init_secrets, self.root, hasher=fake_hasher)
+        env = k3cam.parse_env(self.root / ".env")
+        self.assertEqual((env["K3CAM_UID"], env["K3CAM_GID"], env["K3CAM_DATA"]), ("7", "4343", "/x"))
+
     def test_passwords_distinct(self):
         self.run_quiet(k3cam.init_secrets, self.root, hasher=fake_hasher)
         self.assertEqual(len(self.all_secret_values()), 4)  # 3 mqtt + go2rtc

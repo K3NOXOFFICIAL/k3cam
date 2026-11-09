@@ -144,6 +144,13 @@ def init_secrets(root, hasher=hash_mosquitto):
     if not env.exists():
         env.write_text((root / ".env.example").read_text())
         created.append(env)
+    # Mosquitto reads the 0600 password file as this user, so uid/gid are the deploy user's.
+    # Only absent keys are written; a value the user already set is never touched.
+    have = parse_env(env)
+    ids = {"K3CAM_UID": str(os.getuid()), "K3CAM_GID": str(os.getgid())}
+    missing = {k: v for k, v in ids.items() if k not in have}
+    if missing:
+        set_env_keys(env, missing)
     for p in created:
         print(f"created {p.relative_to(root)}")
     for p in kept:
