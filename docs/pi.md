@@ -2,11 +2,11 @@
 
 The Pi runs Linux Voice Assistant (LVA, OHF-Voice, tag `v1.1.18`) as an ESPHome voice
 satellite for Home Assistant. Its microphone is either the bedroom camera's audio
-(`k3cam_mic`, fed from go2rtc on k3server) or the Pi's own mic. Its speaker is the
+(`k3cam_mic`, fed from go2rtc on the host) or the Pi's own mic. Its speaker is the
 3.5 mm jack, a Bluetooth speaker, a USB sound card or the PipeWire default.
 
 ```
-go2rtc rtsp://k3server:8554/bedroom_audio -> k3cam-mic.service (ffmpeg) -> fifo
+go2rtc rtsp://the host:8554/bedroom_audio -> k3cam-mic.service (ffmpeg) -> fifo
   -> PipeWire module-pipe-source "k3cam_mic" -> k3cam-lva.service (LVA) -> HA Assist
 ```
 
@@ -31,10 +31,10 @@ Then put the go2rtc credentials into `K3CAM_RTSP_URL` in `~/.config/k3cam/pi.env
 `k3cam-audio doctor`. Add the satellite in Home Assistant (ESPHome integration, it is
 discovered over mDNS). The wake word is `okay_nabu`.
 
-### The Pi must resolve `k3server`
+### The Pi must resolve `the host`
 
-`K3CAM_RTSP_URL` points at `k3server:8554`. Check `getent hosts k3server` on the Pi. If it
-prints nothing, add k3server's LAN address to `/etc/hosts`, or put the address straight into
+`K3CAM_RTSP_URL` points at `the host:8554`. Check `getent hosts the host` on the Pi. If it
+prints nothing, add the host's LAN address to `/etc/hosts`, or put the address straight into
 the URL. Without it the mic unit keeps restarting ffmpeg and logs a connection error.
 
 ## Units

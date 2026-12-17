@@ -7,23 +7,23 @@ on the Pi. Contract: [docs/SPEC.md](docs/SPEC.md). Everything ships with DRY-RUN
 - `compose.yaml`: project `k3cam` (frigate, mosquitto, guard; `sim` profile: mediamtx + ffmpeg feeder)
 - `frigate/frigate.yml.tmpl` -> `./k3cam render` -> `frigate/frigate.rendered.yml` (gitignored)
 - `mosquitto/mosquitto.conf`; hashed password file `secrets/mosquitto.passwd`
-- `secrets/` (gitignored, 0600, only on k3server): `mqtt-{frigate,guard,ha}.env`, `go2rtc.env`, `camera.env`
+- `secrets/` (gitignored, 0600, only on the host): `mqtt-{frigate,guard,ha}.env`, `go2rtc.env`, `camera.env`
 - `guard/`, `ha/`, `pi/`, `sim/`: see their own docs
 
 ## CLI (`./k3cam`, python3 stdlib)
-Runs on kenos-pc and acts on k3server `~/k3cam` over ssh (`K3CAM_HOST`, default `k3server`).
+Runs on kenos-pc and acts on the host `~/k3cam` over ssh (`K3CAM_HOST`, default `the host`).
 Code is rsynced (never `.env`, `secrets/`, the rendered config; nothing is deleted remotely).
-`--local` (or running on k3server) acts on the current checkout.
+`--local` (or running on the host) acts on the current checkout.
 
 | Command | Does |
 | --- | --- |
 | `init-secrets` | creates missing secrets (random, 0600) + `.env`; never overwrites; prints file names only |
 | `set-camera <ip> <user>` | asks for the camera-account password (no echo, TTY only), writes `secrets/camera.env` |
 | `render` | writes `frigate/frigate.rendered.yml` (camera password only as `{FRIGATE_CAM_PASS}`) |
-| `up [--sim]` / `down` / `logs [-f] [service]` | docker compose wrappers on k3server |
+| `up [--sim]` / `down` / `logs [-f] [service]` | docker compose wrappers on the host |
 | `test` | runs every `tests/`, `guard/tests`, `ha/tests`, `pi/tests` suite |
 
-## Ports (k3server)
+## Ports (the host)
 | Port | Service | Exposure |
 | --- | --- | --- |
 | 8971 | Frigate UI/API (login) | LAN |
@@ -37,7 +37,7 @@ If the LAN cannot reach them, the firewall needs (run by Keno, not by any script
 
 ## First Frigate login
 Frigate 0.17 prints a one-time `admin` password in its first-start log. Keno retrieves it himself
-on k3server, reading it on screen only and never pasting it anywhere:
+on the host, reading it on screen only and never pasting it anywhere:
 `cd ~/k3cam && ./k3cam logs frigate | grep -i password` (or `docker compose logs frigate | grep -i password`).
 Change it in the UI right after the first login.
 
@@ -47,15 +47,15 @@ The camera is at `192.168.178.11` (MAC `58:d8:12:97:e8:16`, already paired).
 1. **Tapo app**: set up the camera, then Camera Settings -> Advanced -> Camera Account and create
    the RTSP account (user + password).
 2. **DHCP reservation** on the router so `192.168.178.11` stays with that MAC.
-3. **Secrets and camera** on k3server. `set-camera` reads the password with no echo and needs a
+3. **Secrets and camera** on the host. `set-camera` reads the password with no echo and needs a
    TTY, so Keno runs it in his OWN terminal, not through a script or agent:
    ```
-   ssh -t k3server '~/k3cam/k3cam set-camera 192.168.178.11 <camera-account-user>'
+   ssh -t the host '~/k3cam/k3cam set-camera 192.168.178.11 <camera-account-user>'
    ./k3cam init-secrets
    ./k3cam render
    ./k3cam up
    ```
-4. **Frigate UI** at `https://k3server:8971`. Log in as `admin` with the one-time password from the
+4. **Frigate UI** at `https://the host:8971`. Log in as `admin` with the one-time password from the
    first-start log (see "First Frigate login"), draw the motion/object masks (timestamp overlay,
    windows), and set a new admin password.
 5. **Home Assistant**: `python3 ha/apply.py --broker 192.168.178.7:1883` (fallback broker
@@ -81,7 +81,7 @@ The guard's dry-run switch stays ON (nothing is exported or deleted) until Keno 
   link does not open away from home.
 - Docker images land on the root disk; recordings and exports live on the RAID0 `/mnt/FAST-RAID`
   (striped, no redundancy: a disk loss loses all recordings).
-- k3server IO pressure: do not pull images or run docker while `/proc/pressure/io` `full avg10`
+- the host IO pressure: do not pull images or run docker while `/proc/pressure/io` `full avg10`
   is above 20.
 - Other details: [docs/SPEC.md](docs/SPEC.md).
 

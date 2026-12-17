@@ -15,7 +15,7 @@ import k3cam_audio as ka  # noqa: E402
 FIX = Path(__file__).resolve().parent / "fixtures"
 PW = "Zebra-Pw-9431x%40q"          # as written in the URL
 PW_DECODED = "Zebra-Pw-9431x@q"    # as a tool may print it
-URL = f"rtsp://k3cam:{PW}@k3server:8554/bedroom_audio"
+URL = f"rtsp://k3cam:{PW}@the host:8554/bedroom_audio"
 BCM = "pulse/alsa_output.platform-bcm2835_audio.stereo-fallback"
 
 
@@ -148,7 +148,7 @@ class CliTest(unittest.TestCase):
         for secret in (PW, PW_DECODED, "Zebra-Pw-9431x"):
             self.assertNotIn(secret, out)
             self.assertNotIn(secret, err)
-        self.assertIn("rtsp://k3cam:***@k3server:8554/bedroom_audio", out)
+        self.assertIn("rtsp://k3cam:***@the host:8554/bedroom_audio", out)
         self.assertIn("401 Unauthorized", out)
         self.assertIn(URL, [c[-1] for c in self.sys.calls if c[0] == "ffprobe"])
 

@@ -7,7 +7,7 @@ Files in `ha/`:
 
 ## Apply
 
-Prerequisites: the stack runs on k3server (Mosquitto on 1883), `~/k3cam/secrets/mqtt-ha.env` exists there, and `ssh k3server` works without a prompt.
+Prerequisites: the stack runs on the host (Mosquitto on 1883), `~/k3cam/secrets/mqtt-ha.env` exists there, and `ssh the host` works without a prompt.
 
 ```sh
 cd ~/k3cam
@@ -17,12 +17,12 @@ python3 ha/apply.py --broker 192.168.178.7:1883    # apply
 
 `apply.py` reads `HA_URL`/`HA_TOKEN` from `~/.config/home-assistant/ha.env`. The token and the MQTT password are kept in memory and redacted from all output. The steps run in this order:
 1. It reads the live services, states and config entries. Lights and `notify.*` services that do not exist are dropped from the posted copy and listed as "skipped".
-2. It checks every input first: the backup service exists, `--broker` is given when needed, and the MQTT credentials are readable via `ssh k3server cat ~/k3cam/secrets/mqtt-ha.env`.
+2. It checks every input first: the backup service exists, `--broker` is given when needed, and the MQTT credentials are readable via `ssh the host cat ~/k3cam/secrets/mqtt-ha.env`.
 3. It runs a backup with `backup.create_automatic` (found in `GET /api/services` on HA 2026.11.0). It waits until `sensor.backup_backup_manager_state` is `idle` and `sensor.backup_last_successful_automatic_backup` has advanced. If the backup fails or the manager is busy, it aborts before any other change. `--no-backup` skips this step. Expect it to block about as long as the nightly backup: on 2026-11-09 that run took about 50 min (02:00 to 02:50), so a quiet terminal does not mean it hung. The backup uses HA's automatic-backup settings (locations, retention), so it counts as one of the automatic backups.
 4. If HA has no MQTT entry, it creates one through the REST config flow: handler `mqtt`, menu step `broker`, then the broker form with user `ha`. The new `entry_id` is recorded in `ha/.applied.json` (gitignored). An existing MQTT entry is never touched.
 5. It POSTs both automations to `/api/config/automation/config/k3cam_*`, then calls `automation.reload`.
 
-Broker address: k3server's LAN IP is `192.168.178.7`, the same address HA is reached on. The HAOS VM runs on k3server behind `virbr-haos` (192.168.123.0/24, host side `192.168.123.1`). If the entry does not connect, check from the HA side which of the two addresses reaches 1883. Never edit the firewall yourself. If 1883 is blocked, Keno runs for example `sudo ufw allow from 192.168.123.0/24 to any port 1883 proto tcp` (VM network) or the same with `192.168.178.0/24` (LAN).
+Broker address: the host's LAN IP is `192.168.178.7`, the same address HA is reached on. The HAOS VM runs on the host behind `virbr-haos` (192.168.123.0/24, host side `192.168.123.1`). If the entry does not connect, check from the HA side which of the two addresses reaches 1883. Never edit the firewall yourself. If 1883 is blocked, Keno runs for example `sudo ufw allow from 192.168.123.0/24 to any port 1883 proto tcp` (VM network) or the same with `192.168.178.0/24` (LAN).
 
 Remove: `python3 ha/apply.py --remove` (also takes `--dry` and `--no-backup`). It takes a backup first, then deletes only automations whose id starts with `k3cam_`, and the MQTT entry only if its id is recorded in `ha/.applied.json` and still exists. It never deletes an MQTT entry it did not create.
 
